@@ -1,4 +1,4 @@
-name: Build Clean Nabu 17.0 Kernel (ReSukiSU + SUSFS + Perf)
+name: Build Custom Nabu Kernel (ReSukiSU + SUSFS + Perf)
 
 on:
   workflow_dispatch:
@@ -17,71 +17,102 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 zstd device-tree-compiler patch gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
-      - name: Download Latest Clang (ZyC Clang)
+      - name: Download Latest Clang (ZyC Clang 20)
         run: |
           mkdir -p $HOME/clang
-          GH_HOST="https://github.com"
-          CLANG_REL="/ZyCromerZ/Clang/releases/download/20.0.0git-20250129-release/Clang-20.0.0git-20250129.tar.gz"
-          wget -q "${GH_HOST}${CLANG_REL}" -O clang.tar.gz
+          # Прямая ссылка на релиз Clang 20 от ZyCromerZ
+          wget -q "https://github.com/ZyCromerZ/Clang/releases/download/20.0.0git-20250129-release/Clang-20.0.0git-20250129.tar.gz" -O clang.tar.gz
           tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
+          echo "Clang version:"
+          $HOME/clang/bin/clang --version
 
-      - name: Integrate Clean ReSukiSU + SUSFS 4.14
+      - name: Integrate ReSukiSU (non-GKI)
         run: |
-          RAW_HOST="https://githubusercontent.com"
-          KSU_PATH="/ReSukiSU/ReSukiSU/main/kernel/setup.sh"
-          curl -LSs "${RAW_HOST}${KSU_PATH}" | bash -s main
-
-          GL_HOST="https://gitlab.com"
-          SUSFS_PATH="/simonpunk/susfs4ksu.git"
-          git clone --depth=1 -b kernel-4.14 "${GL_HOST}${SUSFS_PATH}" susfs4ksu || true
-          if [ -d "susfs4ksu/kernel_patches" ]; then
-            cp -r susfs4ksu/kernel_patches/fs/* fs/ 2>/dev/null || true
-            cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/ 2>/dev/null || true
-            for p in susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.14.patch; do
-              [ -f "$p" ] && patch -p1 --fuzz=3 --forward < "$p" || true
-            done
+          # Официальный скрипт интеграции ReSukiSU для не-GKI ядер
+          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s main
+          # Проверяем, что папка KernelSU появилась
+          if [ ! -d "KernelSU" ]; then
+            echo "::error::ReSukiSU setup failed! KernelSU directory not found."
+            exit 1
           fi
 
-      - name: Configure Kernel (Disable EFI & Bus Debug + All Tweaks)
+      - name: Apply SUSFS 4.14 Patches
+        run: |
+          # Клонируем правильный репозиторий с патчами SUSFS для ядра 4.14
+          git clone --depth=1 -b kernel-4.14 https://github.com/kutemeikito/susfs4ksu.git susfs4ksu
+          if [ ! -d "susfs4ksu" ]; then
+            echo "::error::Failed to clone susfs4ksu repository."
+            exit 1
+          fi
+          
+          # Применяем патч. Если он не накладывается чисто, сборка упадет с ошибкой.
+          # Это лучше, чем молчаливая ошибка.
+          cd susfs4ksu
+          # Ищем файл патча для нашей версии ядра (4.14)
+          PATCH_FILE=$(find . -name "susfs_patch_to_4.14.patch" -o -name "*.patch" | head -n 1)
+          if [ -z "$PATCH_FILE" ]; then
+            echo "::error::SUSFS patch file for 4.14 not found!"
+            exit 1
+          fi
+          echo "Applying patch: $PATCH_FILE"
+          cd ..
+          patch -p1 < "susfs4ksu/$PATCH_FILE" || (echo "::error::Failed to apply SUSFS patch. See rejects above."; exit 1)
+
+      - name: Configure Kernel
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
 
-          sed -i '/msm_bus_dbg_rpmh/d' drivers/soc/qcom/msm_bus/Makefile
-
+          # Находим базовые конфиги для nabu (sm8150)
           BASE_CFG=$(find arch/arm64/configs -name "sm8150-perf_defconfig" -o -name "sm8150_defconfig" | head -n 1)
           COMMON_FRAG=$(find arch/arm64/configs -name "*sm8150-common*" | head -n 1)
           NABU_FRAG=$(find arch/arm64/configs -name "*nabu*" | head -n 1)
 
-          mkdir -p out
-          ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" $COMMON_FRAG $NABU_FRAG
+          if [ -z "$BASE_CFG" ] || [ -z "$COMMON_FRAG" ] || [ -z "$NABU_FRAG" ]; then
+            echo "::error::Could not find required defconfig fragments for nabu."
+            exit 1
+          fi
 
+          mkdir -p out
+          # Объединяем конфиги
+          ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" "$COMMON_FRAG" "$NABU_FRAG"
+
+          # Принудительно включаем/отключаем нужные опции
+          # Отключаем проблемные драйверы и ненужные фичи
           ./scripts/config --file out/.config \
             --disable SECURITY_SMACK \
             --disable EFI \
+            --disable MSM_BUS_DBG
+
+          # Включаем все запрошенные фичи
+          ./scripts/config --file out/.config \
+            --enable KSU \
+            --enable KSU_SUSFS \
+            --enable KPROBES \
+            --enable HAVE_KPROBES \
+            --enable KPROBE_EVENTS \
             --enable CPU_FREQ_GOV_PERFORMANCE \
             --enable CPU_FREQ_GOV_POWERSAVE \
             --enable CPU_FREQ_GOV_USERSPACE \
             --enable CPU_FREQ_GOV_ONDEMAND \
             --enable CPU_FREQ_GOV_CONSERVATIVE \
+            --enable CPU_FREQ_GOV_SCHEDUTIL \
             --enable DEVFREQ_GOV_PERFORMANCE \
             --enable DEVFREQ_GOV_POWERSAVE \
+            --enable DEVFREQ_GOV_SIMPLE_ONDEMAND \
+            --enable DEVFREQ_GOV_MSM_ADRENO_TZ \
             --enable TCP_CONG_ADVANCED \
             --enable TCP_CONG_BBR \
             --enable DEFAULT_BBR \
             --set-str DEFAULT_TCP_CONG "bbr" \
             --enable HZ_300 \
-            --enable SOUND_CONTROL \
-            --enable KSU \
-            --enable KSU_SUSFS \
-            --enable KPROBES \
-            --enable HAVE_KPROBES \
-            --enable KPROBE_EVENTS
+            --enable SOUND_CONTROL
 
+          # Обновляем конфиг, чтобы все зависимости разрешились
           make O=out ARCH=arm64 olddefconfig
 
-      - name: Compile Kernel (ZyC Clang + LLD Linker)
+      - name: Compile Kernel
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
@@ -103,10 +134,10 @@ jobs:
             KCFLAGS="-Wno-error" \
             Image Image.gz
 
-      - name: Upload Clean Kernel Binaries
+      - name: Upload Kernel Binaries
         uses: actions/upload-artifact@v4
         with:
-          name: Nabu-17-Clean-Kernel-Binaries
+          name: Nabu-Custom-Kernel-Binaries
           path: |
             out/arch/arm64/boot/Image
             out/arch/arm64/boot/Image.gz
