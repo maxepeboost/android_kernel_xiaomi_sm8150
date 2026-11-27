@@ -1,0 +1,106 @@
+name: Build Clean Nabu 17.0 Kernel (ReSukiSU + SUSFS + Perf)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout clean 17.0 kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 zstd device-tree-compiler patch gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+
+      - name: Download Latest Clang (ZyC Clang)
+        run: |
+          mkdir -p $HOME/clang
+          GH_HOST="https://github.com"
+          CLANG_REL="/ZyCromerZ/Clang/releases/download/20.0.0git-20250129-release/Clang-20.0.0git-20250129.tar.gz"
+          wget -q "${GH_HOST}${CLANG_REL}" -O clang.tar.gz
+          tar -xzf clang.tar.gz -C $HOME/clang
+          rm clang.tar.gz
+
+      - name: Integrate Clean ReSukiSU + SUSFS 4.14
+        run: |
+          RAW_HOST="https://githubusercontent.com"
+          KSU_PATH="/ReSukiSU/ReSukiSU/main/kernel/setup.sh"
+          curl -LSs "${RAW_HOST}${KSU_PATH}" | bash -s main
+
+          GL_HOST="https://gitlab.com"
+          SUSFS_PATH="/simonpunk/susfs4ksu.git"
+          git clone --depth=1 -b kernel-4.14 "${GL_HOST}${SUSFS_PATH}" susfs4ksu || true
+          if [ -d "susfs4ksu/kernel_patches" ]; then
+            cp -r susfs4ksu/kernel_patches/fs/* fs/ 2>/dev/null || true
+            cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/ 2>/dev/null || true
+            for p in susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.14.patch; do
+              [ -f "$p" ] && patch -p1 --fuzz=3 --forward < "$p" || true
+            done
+          fi
+
+      - name: Configure Kernel (Official Xiaomi merge_config + Tweaks)
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          BASE_CFG=$(find arch/arm64/configs -name "sm8150-perf_defconfig" -o -name "sm8150_defconfig" | head -n 1)
+          COMMON_FRAG=$(find arch/arm64/configs -name "*sm8150-common*" | head -n 1)
+          NABU_FRAG=$(find arch/arm64/configs -name "*nabu*" | head -n 1)
+
+          cat << 'EOF' > custom_tweaks.config
+          CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+          CONFIG_CPU_FREQ_GOV_POWERSAVE=y
+          CONFIG_CPU_FREQ_GOV_USERSPACE=y
+          CONFIG_CPU_FREQ_GOV_ONDEMAND=y
+          CONFIG_CPU_FREQ_GOV_CONSERVATIVE=y
+          CONFIG_DEVFREQ_GOV_PERFORMANCE=y
+          CONFIG_DEVFREQ_GOV_POWERSAVE=y
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
+          CONFIG_DEFAULT_TCP_CONG="bbr"
+          CONFIG_HZ_300=y
+          CONFIG_SOUND_CONTROL=y
+          CONFIG_KSU=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KPROBES=y
+          CONFIG_HAVE_KPROBES=y
+          CONFIG_KPROBE_EVENTS=y
+          EOF
+
+          mkdir -p out
+          ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" $COMMON_FRAG $NABU_FRAG custom_tweaks.config
+          cp out/.config arch/arm64/configs/nabu_custom_defconfig
+
+      - name: Compile Kernel (Clean Image & Image.gz)
+        run: |
+          export PATH="$HOME/clang/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          make O=out ARCH=arm64 nabu_custom_defconfig
+          make -j$(nproc --all) O=out ARCH=arm64 \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            LLVM_IAS=0 \
+            Image Image.gz
+
+      - name: Upload Clean Kernel Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nabu-17-Clean-Kernel-Binaries
+          path: |
+            out/arch/arm64/boot/Image
+            out/arch/arm64/boot/Image.gz
