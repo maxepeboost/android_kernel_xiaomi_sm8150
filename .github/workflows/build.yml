@@ -1,10 +1,111 @@
-      - name: Compile Kernel
+name: Build Clean Nabu 17.0 Kernel (ReSukiSU + SUSFS + Full Logs)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout clean 17.0 kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 zstd device-tree-compiler patch gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Download ZyC Clang 20
+        run: |
+          mkdir -p $HOME/clang
+          GH_HOST="https://github.com"
+          CLANG_REL="/ZyCromerZ/Clang/releases/download/20.0.0git-20250129-release/Clang-20.0.0git-20250129.tar.gz"
+          wget -q "${GH_HOST}${CLANG_REL}" -O clang.tar.gz
+          tar -xzf clang.tar.gz -C $HOME/clang
+          rm clang.tar.gz
+
+      - name: Integrate Official ReSukiSU & SUSFS 4.14
+        run: |
+          RAW_HOST="https://githubusercontent.com"
+          KSU_PATH="/ReSukiSU/ReSukiSU/main/kernel/setup.sh"
+          curl -LSs "${RAW_HOST}${KSU_PATH}" | bash -s main
+
+          GH_HOST="https://github.com"
+          SUSFS_PATH="/kutemeikito/susfs4ksu.git"
+          git clone --depth=1 -b kernel-4.14 "${GH_HOST}${SUSFS_PATH}" susfs4ksu
+
+          if [ -f "susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ] && [ -d "KernelSU" ]; then
+            patch -d KernelSU -p1 --fuzz=3 --forward < susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          fi
+
+          cp -r susfs4ksu/kernel_patches/fs/* fs/
+          cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
+
+          echo "=== Applying SUSFS Kernel Patch ==="
+          if ! patch -p1 --fuzz=3 --forward < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.14.patch; then
+            echo "=== Rejects detected, showing details ==="
+            find . -name "*.rej" -exec head -n 50 {} +
+            exit 1
+          fi
+
+      - name: Configure Kernel & Fix Linker Symbols
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+
+          # Fix missing __tracepoint_bus_* symbols in sm8150 msm_bus_dbg_rpmh
+          if ! grep -q "CREATE_TRACE_POINTS" drivers/soc/qcom/msm_bus/msm_bus_dbg_rpmh.c; then
+            cat << 'EOF' >> drivers/soc/qcom/msm_bus/msm_bus_dbg_rpmh.c
+          #undef CREATE_TRACE_POINTS
+          #define CREATE_TRACE_POINTS
+          #include <trace/events/trace_msm_bus.h>
+          EOF
+          fi
+
+          BASE_CFG=$(find arch/arm64/configs -name "sm8150-perf_defconfig" -o -name "sm8150_defconfig" | head -n 1)
+          COMMON_FRAG=$(find arch/arm64/configs -name "*sm8150-common*" | head -n 1)
+          NABU_FRAG=$(find arch/arm64/configs -name "*nabu*" | head -n 1)
+
+          mkdir -p out
+          ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" "$COMMON_FRAG" "$NABU_FRAG"
+
+          ./scripts/config --file out/.config \
+            --disable SECURITY_SMACK \
+            --disable EFI \
+            --enable TRACING \
+            --enable EVENT_TRACING \
+            --enable KSU \
+            --enable KSU_SUSFS \
+            --enable KPROBES \
+            --enable HAVE_KPROBES \
+            --enable KPROBE_EVENTS \
+            --enable CPU_FREQ_GOV_PERFORMANCE \
+            --enable CPU_FREQ_GOV_POWERSAVE \
+            --enable CPU_FREQ_GOV_USERSPACE \
+            --enable CPU_FREQ_GOV_ONDEMAND \
+            --enable CPU_FREQ_GOV_CONSERVATIVE \
+            --enable CPU_FREQ_GOV_SCHEDUTIL \
+            --enable DEVFREQ_GOV_PERFORMANCE \
+            --enable DEVFREQ_GOV_POWERSAVE \
+            --enable DEVFREQ_GOV_SIMPLE_ONDEMAND \
+            --enable TCP_CONG_ADVANCED \
+            --enable TCP_CONG_BBR \
+            --enable DEFAULT_BBR \
+            --set-str DEFAULT_TCP_CONG "bbr" \
+            --enable HZ_300 \
+            --enable SOUND_CONTROL
+
+          make O=out ARCH=arm64 olddefconfig
+
+      - name: Compile Kernel with Full Error Capture
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
 
-          # Собираем и пишем лог в файл build.log, чтобы потом найти ошибку
+          set -o pipefail
           make -j$(nproc --all) O=out ARCH=arm64 \
             CC=clang \
             LD=ld.lld \
@@ -19,14 +120,23 @@
             LLVM=1 \
             LLVM_IAS=1 \
             KCFLAGS="-Wno-error" \
-            Image Image.gz > build.log 2>&1 || true
+            Image Image.gz 2>&1 | tee build_full.log || {
+              echo "================ COMPILATION FAILED ================"
+              grep -iE "error:|undefined symbol:|rej" build_full.log | tail -n 50
+              exit 1
+            }
 
-          # Если сборка упала, ищем настоящую ошибку в логе
-          if [ ! -f "out/arch/arm64/boot/Image" ]; then
-            echo "::error::Kernel build failed! Extracting errors from log:"
-            # Ищем строки с ошибками и выводим 5 строк до и после
-            grep -i -A 5 -B 5 "error:\|fatal error:\|undefined reference" build.log | tail -n 50
-            exit 1
-          else
-            echo "Kernel compiled successfully!"
-          fi
+      - name: Upload Build Log (Always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Build-Full-Log
+          path: build_full.log
+
+      - name: Upload Clean Kernel Binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nabu-Custom-Kernel-Binaries
+          path: |
+            out/arch/arm64/boot/Image
+            out/arch/arm64/boot/Image.gz
