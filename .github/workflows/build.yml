@@ -43,7 +43,7 @@ jobs:
             done
           fi
 
-      - name: Configure Kernel (Official Xiaomi merge_config + Tweaks)
+      - name: Configure Kernel (Disable EFI & Bus Debug + All Tweaks)
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
@@ -52,32 +52,34 @@ jobs:
           COMMON_FRAG=$(find arch/arm64/configs -name "*sm8150-common*" | head -n 1)
           NABU_FRAG=$(find arch/arm64/configs -name "*nabu*" | head -n 1)
 
-          cat << 'EOF' > custom_tweaks.config
-          # CONFIG_SECURITY_SMACK is not set
-          # CONFIG_MSM_BUS_DBG is not set
-          CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
-          CONFIG_CPU_FREQ_GOV_POWERSAVE=y
-          CONFIG_CPU_FREQ_GOV_USERSPACE=y
-          CONFIG_CPU_FREQ_GOV_ONDEMAND=y
-          CONFIG_CPU_FREQ_GOV_CONSERVATIVE=y
-          CONFIG_DEVFREQ_GOV_PERFORMANCE=y
-          CONFIG_DEVFREQ_GOV_POWERSAVE=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_BBR=y
-          CONFIG_DEFAULT_TCP_CONG="bbr"
-          CONFIG_HZ_300=y
-          CONFIG_SOUND_CONTROL=y
-          CONFIG_KSU=y
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KPROBES=y
-          CONFIG_HAVE_KPROBES=y
-          CONFIG_KPROBE_EVENTS=y
-          EOF
-
           mkdir -p out
-          ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" $COMMON_FRAG $NABU_FRAG custom_tweaks.config
-          cp out/.config arch/arm64/configs/nabu_custom_defconfig
+          ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" $COMMON_FRAG $NABU_FRAG
+
+          ./scripts/config --file out/.config \
+            --disable SECURITY_SMACK \
+            --disable EFI \
+            --disable MSM_BUS_DBG \
+            --enable EVENT_TRACING \
+            --enable CPU_FREQ_GOV_PERFORMANCE \
+            --enable CPU_FREQ_GOV_POWERSAVE \
+            --enable CPU_FREQ_GOV_USERSPACE \
+            --enable CPU_FREQ_GOV_ONDEMAND \
+            --enable CPU_FREQ_GOV_CONSERVATIVE \
+            --enable DEVFREQ_GOV_PERFORMANCE \
+            --enable DEVFREQ_GOV_POWERSAVE \
+            --enable TCP_CONG_ADVANCED \
+            --enable TCP_CONG_BBR \
+            --enable DEFAULT_BBR \
+            --set-str DEFAULT_TCP_CONG "bbr" \
+            --enable HZ_300 \
+            --enable SOUND_CONTROL \
+            --enable KSU \
+            --enable KSU_SUSFS \
+            --enable KPROBES \
+            --enable HAVE_KPROBES \
+            --enable KPROBE_EVENTS
+
+          make O=out ARCH=arm64 olddefconfig
 
       - name: Compile Kernel (ZyC Clang + LLD Linker)
         run: |
@@ -85,7 +87,6 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
 
-          make O=out ARCH=arm64 nabu_custom_defconfig
           make -j$(nproc --all) O=out ARCH=arm64 \
             CC=clang \
             LD=ld.lld \
