@@ -53,6 +53,7 @@ jobs:
           NABU_FRAG=$(find arch/arm64/configs -name "*nabu*" | head -n 1)
 
           cat << 'EOF' > custom_tweaks.config
+          # CONFIG_SECURITY_SMACK is not set
           CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
           CONFIG_CPU_FREQ_GOV_POWERSAVE=y
           CONFIG_CPU_FREQ_GOV_USERSPACE=y
@@ -95,6 +96,7 @@ jobs:
             OBJDUMP=llvm-objdump \
             STRIP=llvm-strip \
             LLVM_IAS=0 \
+            KCFLAGS="-Wno-error" \
             Image Image.gz
 
       - name: Upload Clean Kernel Binaries
