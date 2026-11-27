@@ -15,15 +15,15 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 zstd device-tree-compiler patch gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 zstd device-tree-compiler patch gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
-      - name: Download Latest Clang (ZyC Clang)
+      - name: Download Official AOSP Clang 17 (r487747c)
         run: |
           mkdir -p $HOME/clang
           GH_HOST="https://github.com"
-          CLANG_REL="/ZyCromerZ/Clang/releases/download/20.0.0git-20250129-release/Clang-20.0.0git-20250129.tar.gz"
+          CLANG_REL="/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r487747c/archive/refs/heads/lineage-21.0.tar.gz"
           wget -q "${GH_HOST}${CLANG_REL}" -O clang.tar.gz
-          tar -xzf clang.tar.gz -C $HOME/clang
+          tar -xzf clang.tar.gz -C $HOME/clang --strip-components=1
           rm clang.tar.gz
 
       - name: Integrate Clean ReSukiSU + SUSFS 4.14
@@ -53,7 +53,6 @@ jobs:
           NABU_FRAG=$(find arch/arm64/configs -name "*nabu*" | head -n 1)
 
           cat << 'EOF' > custom_tweaks.config
-          # CONFIG_SECURITY_SMACK is not set
           CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
           CONFIG_CPU_FREQ_GOV_POWERSAVE=y
           CONFIG_CPU_FREQ_GOV_USERSPACE=y
@@ -78,7 +77,7 @@ jobs:
           ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" $COMMON_FRAG $NABU_FRAG custom_tweaks.config
           cp out/.config arch/arm64/configs/nabu_custom_defconfig
 
-      - name: Compile Kernel (Clean Image & Image.gz)
+      - name: Compile Kernel (Official AOSP Clang 17 + LLD)
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
@@ -90,13 +89,8 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            AR=llvm-ar \
-            NM=llvm-nm \
-            OBJCOPY=llvm-objcopy \
-            OBJDUMP=llvm-objdump \
-            STRIP=llvm-strip \
-            LLVM_IAS=0 \
-            KCFLAGS="-Wno-error" \
+            LLVM=1 \
+            LLVM_IAS=1 \
             Image Image.gz
 
       - name: Upload Clean Kernel Binaries
