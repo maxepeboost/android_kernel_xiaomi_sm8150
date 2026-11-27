@@ -17,13 +17,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 zstd device-tree-compiler patch gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
-      - name: Download Official AOSP Clang 17 (r487747c)
+      - name: Download Latest Clang (ZyC Clang)
         run: |
           mkdir -p $HOME/clang
           GH_HOST="https://github.com"
-          CLANG_REL="/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r487747c/archive/refs/heads/lineage-21.0.tar.gz"
+          CLANG_REL="/ZyCromerZ/Clang/releases/download/20.0.0git-20250129-release/Clang-20.0.0git-20250129.tar.gz"
           wget -q "${GH_HOST}${CLANG_REL}" -O clang.tar.gz
-          tar -xzf clang.tar.gz -C $HOME/clang --strip-components=1
+          tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
 
       - name: Integrate Clean ReSukiSU + SUSFS 4.14
@@ -53,6 +53,7 @@ jobs:
           NABU_FRAG=$(find arch/arm64/configs -name "*nabu*" | head -n 1)
 
           cat << 'EOF' > custom_tweaks.config
+          # CONFIG_SECURITY_SMACK is not set
           CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
           CONFIG_CPU_FREQ_GOV_POWERSAVE=y
           CONFIG_CPU_FREQ_GOV_USERSPACE=y
@@ -77,7 +78,7 @@ jobs:
           ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" $COMMON_FRAG $NABU_FRAG custom_tweaks.config
           cp out/.config arch/arm64/configs/nabu_custom_defconfig
 
-      - name: Compile Kernel (Official AOSP Clang 17 + LLD)
+      - name: Compile Kernel (ZyC Clang + LLD Linker)
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
@@ -86,11 +87,18 @@ jobs:
           make O=out ARCH=arm64 nabu_custom_defconfig
           make -j$(nproc --all) O=out ARCH=arm64 \
             CC=clang \
+            LD=ld.lld \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
             LLVM=1 \
             LLVM_IAS=1 \
+            KCFLAGS="-Wno-error" \
             Image Image.gz
 
       - name: Upload Clean Kernel Binaries
