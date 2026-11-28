@@ -1,4 +1,4 @@
-name: Build Final Nabu 17.0 Kernel (maxepe + Kryo485 + KernelSU-Next + SUSFS)
+name: Build Final Nabu 17.0 Kernel (maxepe + Kryo485 + NoZRAM + NOOP + KSUN + SUSFS)
 
 on:
   workflow_dispatch:
@@ -116,7 +116,7 @@ jobs:
             find . -name "*.rej" -exec head -n 50 {} +
             exit 1
           fi
-      - name: Configure Final Kernel (maxepe + Kryo 485 + No Debug)
+      - name: Configure Final Kernel (maxepe + Kryo 485 + NoZRAM + NOOP)
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
@@ -143,6 +143,9 @@ jobs:
             --disable SCHED_DEBUG \
             --disable DEBUG_PREEMPT \
             --disable SLUB_DEBUG \
+            --disable ZRAM \
+            --enable DEFAULT_NOOP \
+            --set-str DEFAULT_IOSCHED "noop" \
             --disable KSU_WITH_KPROBES \
             --disable KSU_SYSCALL_HOOK \
             --enable KSU_MANUAL_HOOK \
