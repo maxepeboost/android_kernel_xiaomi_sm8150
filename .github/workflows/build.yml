@@ -1,4 +1,4 @@
-name: Build Custom Nabu 17.0 Kernel (KernelSU-Next + SUSFS + Stock Base)
+name: Build Custom Nabu 17.0 Kernel (KernelSU-Next Legacy 4.14 + SUSFS)
 
 on:
   workflow_dispatch:
@@ -26,10 +26,10 @@ jobs:
           tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
 
-      - name: Integrate Official KernelSU-Next & SUSFS 4.14
+      - name: Integrate KernelSU-Next (4.14 Legacy Branch) & SUSFS 4.14
         run: |
           GH_HOST="https://github.com"
-          git clone --depth=1 -b next "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next || git clone --depth=1 "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
+          git clone --depth=1 -b legacy "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
 
           rm -rf drivers/kernelsu
           ln -sf "$(pwd)/KernelSU-Next/kernel" drivers/kernelsu
@@ -40,9 +40,6 @@ jobs:
           if ! grep -q "kernelsu" drivers/Makefile; then
             echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           fi
-
-          # Verify Kconfig physically exists
-          ls -la drivers/kernelsu/Kconfig
 
           SUSFS_PATH="/kutemeikito/susfs4ksu.git"
           git clone --depth=1 -b kernel-4.14 "${GH_HOST}${SUSFS_PATH}" susfs4ksu
@@ -81,6 +78,8 @@ jobs:
             --disable LTO_CLANG \
             --disable LTO \
             --enable LTO_NONE \
+            --disable KSU_WITH_KPROBES \
+            --disable KSU_SYSCALL_HOOK \
             --enable TRACING \
             --enable EVENT_TRACING \
             --enable KSU \
@@ -99,9 +98,6 @@ jobs:
             --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
             --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             --enable KSU_SUSFS_OPEN_REDIRECT \
-            --enable KPROBES \
-            --enable HAVE_KPROBES \
-            --enable KPROBE_EVENTS \
             --enable CPU_FREQ_GOV_PERFORMANCE \
             --enable CPU_FREQ_GOV_POWERSAVE \
             --enable CPU_FREQ_GOV_USERSPACE \
