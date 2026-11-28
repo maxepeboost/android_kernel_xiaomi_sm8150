@@ -1,4 +1,4 @@
-name: Build Custom Nabu 17.0 Kernel (maxepe + KernelSU-Next Legacy + SUSFS)
+name: Build Custom Nabu 17.0 Kernel (maxepe + KernelSU-Next v3.4.0-legacy + SUSFS)
 
 on:
   workflow_dispatch:
@@ -26,10 +26,10 @@ jobs:
           tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
 
-      - name: Integrate KernelSU-Next (4.14 Legacy) + Manual Hooks + SUSFS
+      - name: Integrate KernelSU-Next (v3.4.0-legacy) + Manual Hooks + SUSFS
         run: |
           GH_HOST="https://github.com"
-          git clone --depth=1 -b legacy "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
+          git clone --depth=1 -b v3.4.0-legacy "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
 
           rm -rf drivers/kernelsu
           ln -sf "$(pwd)/KernelSU-Next/kernel" drivers/kernelsu
