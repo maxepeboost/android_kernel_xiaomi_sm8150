@@ -209,7 +209,7 @@ jobs:
             STRIP=llvm-strip \
             LLVM=1 \
             LLVM_IAS=1 \
-            KCFLAGS="-Wno-error" \
+                     KCFLAGS="-Wno-error -Wno-incompatible-pointer-types" \
             Image 2>&1 | tee build_full.log || {
               echo "================ COMPILATION FAILED ================"
               grep -iE "error:|undefined symbol:|rej" build_full.log | tail -n 50
