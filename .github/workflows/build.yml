@@ -221,4 +221,15 @@ jobs:
               exit 1
             }
 
- 
+      - name: Upload Build Log (Always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Build-Full-Log
+          path: build_full.log
+
+      - name: Upload Clean Kernel Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nabu-Custom-KSUN-Kernel
+          path: out/arch/arm64/boot/Image
