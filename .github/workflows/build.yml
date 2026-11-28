@@ -1,4 +1,4 @@
-name: Build Custom Nabu 17.0 Kernel (KernelSU-Next Legacy 4.14 + SUSFS)
+name: Build Custom Nabu 17.0 Kernel (KernelSU-Next v3.4.2_33355 + SUSFS)
 
 on:
   workflow_dispatch:
@@ -26,10 +26,10 @@ jobs:
           tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
 
-      - name: Integrate KernelSU-Next (4.14 Legacy) + Exact Kbuild Hooks + SUSFS
+      - name: Integrate KernelSU-Next v3.4.2 (33355) + Manual Hooks + SUSFS
         run: |
           GH_HOST="https://github.com"
-          git clone --depth=1 -b legacy "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
+          git clone --depth=1 -b v3.4.2 "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next || git clone --depth=1 "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
 
           rm -rf drivers/kernelsu
           ln -sf "$(pwd)/KernelSU-Next/kernel" drivers/kernelsu
@@ -39,6 +39,11 @@ jobs:
           fi
           if ! grep -q "kernelsu" drivers/Makefile; then
             echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          fi
+
+          # Define syscall_fn_t compatibility for Linux 4.14 if referenced in headers
+          if ! grep -rq "syscall_fn_t" arch/arm64/include/; then
+            sed -i '1i typedef long (*syscall_fn_t)(const struct pt_regs *);' KernelSU-Next/kernel/hook/syscall_hook.h 2>/dev/null || true
           fi
 
           python3 - << 'PY'
@@ -73,7 +78,6 @@ jobs:
               "#ifdef CONFIG_KSU\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\nif (unlikely(ksu_input_hook)) ksu_handle_input_handle_event(&type, &code, &value);\n#endif")
           PY
 
-          # Backport path_umount for Linux 4.14 required by KernelSU-Next kernel_umount.c
           if ! grep -q "int path_umount(" fs/namespace.c; then
             cat << 'EOF' >> fs/namespace.c
 
@@ -218,13 +222,3 @@ jobs:
 
       - name: Upload Build Log (Always)
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Build-Full-Log
-          path: build_full.log
-
-      - name: Upload Clean Kernel Image
-        uses: actions/upload-artifact@v4
-        with:
-          name: Nabu-Custom-KSUN-Kernel
-          path: out/arch/arm64/boot/Image
