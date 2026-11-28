@@ -34,7 +34,6 @@ jobs:
           rm -rf drivers/kernelsu
           ln -sf "$(pwd)/KernelSU-Next/kernel" drivers/kernelsu
 
-          # Remove KPROBES/OVERLAY_FS strict Kconfig locks so CONFIG_KSU stays enabled on 4.14 manual hooks
           sed -i 's/depends on KPROBES//g' KernelSU-Next/kernel/Kconfig
           sed -i 's/select KPROBES//g' KernelSU-Next/kernel/Kconfig
 
@@ -220,3 +219,20 @@ jobs:
             LLVM_IAS=1 \
             KCFLAGS="-Wno-error" \
             Image 2>&1 | tee build_full.log || {
+              echo "================ COMPILATION FAILED ================"
+              grep -iE "error:|undefined symbol:|rej" build_full.log | tail -n 50
+              exit 1
+            }
+
+      - name: Upload Build Log (Always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Build-Full-Log
+          path: build_full.log
+
+      - name: Upload Clean Kernel Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nabu-Custom-KSUN-Kernel
+          path: out/arch/arm64/boot/Image
