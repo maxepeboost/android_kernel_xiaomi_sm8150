@@ -1,4 +1,4 @@
-name: Build Custom Nabu 17.0 Kernel (KernelSU-Next v3.4.2_33355 + SUSFS)
+name: Build Custom Nabu 17.0 Kernel (maxepe + KernelSU-Next v3.4.2_33355 + SUSFS)
 
 on:
   workflow_dispatch:
@@ -41,7 +41,6 @@ jobs:
             echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           fi
 
-          # Define syscall_fn_t compatibility for Linux 4.14 if referenced in headers
           if ! grep -rq "syscall_fn_t" arch/arm64/include/; then
             sed -i '1i typedef long (*syscall_fn_t)(const struct pt_regs *);' KernelSU-Next/kernel/hook/syscall_hook.h 2>/dev/null || true
           fi
@@ -126,7 +125,7 @@ jobs:
             exit 1
           fi
 
-      - name: Configure Kernel from stock_nabu_config + Verify KSU & SUSFS
+      - name: Configure Kernel from stock_nabu_config + Custom Name maxepe
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
@@ -143,6 +142,8 @@ jobs:
           cp stock_nabu_config out/.config
 
           ./scripts/config --file out/.config \
+            --set-str LOCALVERSION "-maxepe" \
+            --disable LOCALVERSION_AUTO \
             --disable SECURITY_SMACK \
             --disable EFI \
             --disable LTO_CLANG \
@@ -188,7 +189,7 @@ jobs:
           make O=out ARCH=arm64 olddefconfig
 
           echo "=== Verifying KSU & SUSFS in final .config ==="
-          grep -E "CONFIG_KSU|CONFIG_KSU_SUSFS" out/.config || {
+          grep -E "CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_LOCALVERSION" out/.config || {
             echo "::error::CONFIG_KSU was dropped by olddefconfig!"
             exit 1
           }
@@ -220,5 +221,3 @@ jobs:
               exit 1
             }
 
-      - name: Upload Build Log (Always)
-        if: always()
