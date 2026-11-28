@@ -1,4 +1,4 @@
-name: Build Final Nabu 17.0 Kernel (maxepe + Kryo485 + NoZRAM + NOOP + KSUN + SUSFS)
+name: Build Final Nabu 17.0 Kernel (maxepe + Kryo485 + NoZRAM + NOOP + MaxepeSU + SUSFS)
 
 on:
   workflow_dispatch:
@@ -26,13 +26,17 @@ jobs:
           tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
 
-      - name: Integrate KernelSU-Next (v3.4.0-legacy) + All 5 Manual Hooks + SUSFS
+      - name: Integrate KernelSU-Next (v3.4.0-legacy) + MaxepeSU Key + 5 Hooks + SUSFS
         run: |
           GH_HOST="https://github.com"
           git clone --depth=1 -b v3.4.0-legacy "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
 
           rm -rf drivers/kernelsu
           ln -sf "$(pwd)/KernelSU-Next/kernel" drivers/kernelsu
+
+          # Bind kernel strictly to personal MaxepeSU signing key
+          sed -i 's/KSU_NEXT_EXPECTED_SIZE := .*/KSU_NEXT_EXPECTED_SIZE := 0x359/g' KernelSU-Next/kernel/Kbuild
+          sed -i 's/KSU_NEXT_EXPECTED_HASH := .*/KSU_NEXT_EXPECTED_HASH := 81a221c961e0a95e686cbb0e828166e73670f016790628bca9d0eac8e10292c7/g' KernelSU-Next/kernel/Kbuild
 
           if ! grep -q "kernelsu/Kconfig" drivers/Kconfig; then
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
