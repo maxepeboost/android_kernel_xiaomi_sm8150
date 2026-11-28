@@ -28,17 +28,13 @@ jobs:
 
       - name: Integrate Official KernelSU-Next & SUSFS 4.14
         run: |
-          RAW_HOST="https://raw.githubusercontent.com"
+          RAW_HOST="https://githubusercontent.com"
           KSUN_PATH="/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
-          curl -LSs "${RAW_HOST}${KSUN_PATH}" | bash -s legacy
+          curl -LSs "${RAW_HOST}${KSUN_PATH}" | bash -s next-susfs || curl -LSs "${RAW_HOST}${KSUN_PATH}" | bash -s legacy
 
           GH_HOST="https://github.com"
           SUSFS_PATH="/kutemeikito/susfs4ksu.git"
           git clone --depth=1 -b kernel-4.14 "${GH_HOST}${SUSFS_PATH}" susfs4ksu
-
-          if [ -f "susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ] && [ -d "KernelSU-Next" ]; then
-            patch -d KernelSU-Next -p1 --fuzz=3 --forward < susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          fi
 
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
