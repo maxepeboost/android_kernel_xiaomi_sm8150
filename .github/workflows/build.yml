@@ -1,4 +1,4 @@
-name: Build Custom Nabu 17.0 Kernel (maxepe + KernelSU-Next v3.4.0-legacy + SUSFS)
+name: Build Final Nabu 17.0 Kernel (maxepe + Kryo485 + KernelSU-Next + SUSFS)
 
 on:
   workflow_dispatch:
@@ -69,9 +69,6 @@ jobs:
               "#ifdef CONFIG_KSU\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\nif (unlikely(ksu_input_hook)) ksu_handle_input_handle_event(&type, &code, &value);\n#endif")
           PY
 
-          echo "=== Verifying all 5 manual hooks ==="
-          grep -rn "ksu_handle_" fs/ drivers/input/
-
           if ! grep -q "int path_umount(" fs/namespace.c; then
             cat << 'EOF' >> fs/namespace.c
 
@@ -119,7 +116,7 @@ jobs:
             find . -name "*.rej" -exec head -n 50 {} +
             exit 1
           fi
-      - name: Configure Kernel from stock_nabu_config + Custom Name maxepe
+      - name: Configure Final Kernel (maxepe + Kryo 485 + No Debug)
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
@@ -143,6 +140,9 @@ jobs:
             --disable LTO_CLANG \
             --disable LTO \
             --enable LTO_NONE \
+            --disable SCHED_DEBUG \
+            --disable DEBUG_PREEMPT \
+            --disable SLUB_DEBUG \
             --disable KSU_WITH_KPROBES \
             --disable KSU_SYSCALL_HOOK \
             --enable KSU_MANUAL_HOOK \
@@ -208,7 +208,7 @@ jobs:
             STRIP=llvm-strip \
             LLVM=1 \
             LLVM_IAS=1 \
-            KCFLAGS="-Wno-error -Wno-incompatible-pointer-types" \
+            KCFLAGS="-Wno-error -Wno-incompatible-pointer-types -march=armv8.2-a+crypto+fp16+dotprod -mtune=cortex-a76" \
             Image 2>&1 | tee build_full.log || {
               echo "================ COMPILATION FAILED ================"
               grep -iE "error:|undefined symbol:|rej" build_full.log | tail -n 50
