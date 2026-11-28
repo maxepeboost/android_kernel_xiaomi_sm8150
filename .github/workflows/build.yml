@@ -1,4 +1,4 @@
-name: Build Custom Nabu 17.0 Kernel (KernelSU-Next Legacy 4.14 + SUSFS)
+name: Build Custom Nabu 17.0 Kernel (KernelSU-Next Legacy 4.14 + Manual Hooks)
 
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
           tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
 
-      - name: Integrate KernelSU-Next (4.14 Legacy Branch) & SUSFS 4.14
+      - name: Integrate KernelSU-Next (4.14 Legacy) + Manual Hooks + SUSFS
         run: |
           GH_HOST="https://github.com"
           git clone --depth=1 -b legacy "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
@@ -41,12 +41,45 @@ jobs:
             echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           fi
 
+          # Apply official manual hooks patch for 4.14 from KernelSU-Next or Backport repo
+          git clone --depth=1 "${GH_HOST}/backslashxx/KernelSU.git" ksu_hooks || true
+          HOOK_PATCH=$(find KernelSU-Next ksu_hooks -name "*manual*hook*.patch" -o -name "*4.14*.patch" | head -n 1)
+          if [ -n "$HOOK_PATCH" ]; then
+            echo "Applying manual hook patch: $HOOK_PATCH"
+            patch -p1 --fuzz=3 --forward < "$HOOK_PATCH" || true
+          fi
+
+          # Fallback: inject official KSU manual hooks directly into fs/ & drivers/input/
+          python3 - << 'PY'
+          import pathlib
+
+          def inject(path, target, code):
+              p = pathlib.Path(path)
+              if not p.exists(): return
+              txt = p.read_text()
+              if "ksu_" in txt: return
+              if target in txt:
+                  p.write_text(txt.replace(target, code + "\n" + target, 1))
+                  print(f"Injected hook into {path}")
+
+          inject("fs/exec.c", "return do_execveat_common(AT_FDCWD, filename, argv, envp, 0);",
+                 "#ifdef CONFIG_KSU\nextern bool ksu_execveat_hook __read_mostly;\nextern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nextern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nif (unlikely(ksu_execveat_hook)) ksu_handle_execveat((int *)AT_FDCWD, &filename, &argv, &envp, 0); else ksu_handle_execveat_sucompat((int *)AT_FDCWD, &filename, &argv, &envp, 0);\n#endif")
+
+          inject("fs/open.c", "if (force_o_largefile())",
+                 "#ifdef CONFIG_KSU\nextern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\nksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif")
+
+          inject("fs/read_write.c", "ret = vfs_read(f.file, buf, count, &pos);",
+                 "#ifdef CONFIG_KSU\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\nif (unlikely(ksu_vfs_read_hook)) ksu_handle_vfs_read(&f.file, &buf, &count, &pos);\n#endif")
+
+          inject("fs/stat.c", "error = vfs_fstatat(dfd, filename, &stat, flag);",
+                 "#ifdef CONFIG_KSU\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\nksu_handle_stat(&dfd, &filename, &flag);\n#endif")
+
+          inject("drivers/input/input.c", "if (is_event_supported(type, dev->evbit, EV_MAX))",
+                 "#ifdef CONFIG_KSU\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\nif (unlikely(ksu_input_hook)) ksu_handle_input_handle_event(&type, &code, &value);\n#endif")
+          PY
+
           SUSFS_PATH="/kutemeikito/susfs4ksu.git"
           git clone --depth=1 -b kernel-4.14 "${GH_HOST}${SUSFS_PATH}" susfs4ksu
-
-          if [ -f "susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
-            patch -d KernelSU-Next -p1 --fuzz=3 --forward < susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          fi
 
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
@@ -80,6 +113,7 @@ jobs:
             --enable LTO_NONE \
             --disable KSU_WITH_KPROBES \
             --disable KSU_SYSCALL_HOOK \
+            --enable KSU_MANUAL_HOOK \
             --enable TRACING \
             --enable EVENT_TRACING \
             --enable KSU \
