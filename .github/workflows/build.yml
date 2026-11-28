@@ -41,9 +41,6 @@ jobs:
             echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           fi
 
-          # Inspect what Kbuild checks at line 221 and satisfy all 5 manual hooks cleanly
-          sed -n '180,230p' KernelSU-Next/kernel/Kbuild
-
           python3 - << 'PY'
           import pathlib, re
 
@@ -76,7 +73,42 @@ jobs:
               "#ifdef CONFIG_KSU\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\nif (unlikely(ksu_input_hook)) ksu_handle_input_handle_event(&type, &code, &value);\n#endif")
           PY
 
-          # Prevent Kbuild false-positive hook check abort when all 5 hooks are injected
+          # Backport path_umount for Linux 4.14 required by KernelSU-Next kernel_umount.c
+          if ! grep -q "int path_umount(" fs/namespace.c; then
+            cat << 'EOF' >> fs/namespace.c
+
+          static int can_umount(const struct path *path, int flags)
+          {
+              struct mount *mnt = real_mount(path->mnt);
+              if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
+                  return -EINVAL;
+              if (!may_mount())
+                  return -EPERM;
+              if (path->dentry != path->mnt->mnt_root)
+                  return -EINVAL;
+              if (!check_mnt(mnt))
+                  return -EINVAL;
+              if (mnt->mnt.mnt_flags & MNT_LOCKED)
+                  return -EINVAL;
+              if (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))
+                  return -EPERM;
+              return 0;
+          }
+
+          int path_umount(struct path *path, int flags)
+          {
+              struct mount *mnt = real_mount(path->mnt);
+              int ret;
+              ret = can_umount(path, flags);
+              if (!ret)
+                  ret = do_umount(mnt, flags);
+              dput(path->dentry);
+              mntput_no_expire(mnt);
+              return ret;
+          }
+          EOF
+          fi
+
           sed -i 's/\$(error -- KernelSU-Next: No hooks were defined.*/$(warning -- KernelSU-Next: Manual hooks active)/g' KernelSU-Next/kernel/Kbuild
 
           SUSFS_PATH="/kutemeikito/susfs4ksu.git"
