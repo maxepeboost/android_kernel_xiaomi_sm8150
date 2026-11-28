@@ -1,4 +1,4 @@
-name: Build Clean Nabu 17.0 Kernel (ReSukiSU + SUSFS + Full Logs)
+name: Build Clean Nabu 17.0 Kernel (ReSukiSU + SUSFS + DTB)
 
 on:
   workflow_dispatch:
@@ -43,9 +43,7 @@ jobs:
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
 
-          echo "=== Applying SUSFS Kernel Patch ==="
           if ! patch -p1 --fuzz=3 --forward < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.14.patch; then
-            echo "=== Rejects detected, showing details ==="
             find . -name "*.rej" -exec head -n 50 {} +
             exit 1
           fi
@@ -55,7 +53,6 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
 
-          # Fix missing __tracepoint_bus_* symbols in sm8150 msm_bus_dbg_rpmh
           if ! grep -q "CREATE_TRACE_POINTS" drivers/soc/qcom/msm_bus/msm_bus_dbg_rpmh.c; then
             cat << 'EOF' >> drivers/soc/qcom/msm_bus/msm_bus_dbg_rpmh.c
           #undef CREATE_TRACE_POINTS
@@ -99,7 +96,7 @@ jobs:
 
           make O=out ARCH=arm64 olddefconfig
 
-      - name: Compile Kernel with Full Error Capture
+      - name: Compile Kernel (Image.gz + nabu DTB)
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
@@ -120,11 +117,13 @@ jobs:
             LLVM=1 \
             LLVM_IAS=1 \
             KCFLAGS="-Wno-error" \
-            Image Image.gz 2>&1 | tee build_full.log || {
+            Image.gz qcom/sm8150-v2-xiaomi.dtb 2>&1 | tee build_full.log || {
               echo "================ COMPILATION FAILED ================"
               grep -iE "error:|undefined symbol:|rej" build_full.log | tail -n 50
               exit 1
             }
+
+          cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dts/qcom/sm8150-v2-xiaomi.dtb > out/arch/arm64/boot/Image.gz-dtb
 
       - name: Upload Build Log (Always)
         if: always()
@@ -133,10 +132,8 @@ jobs:
           name: Build-Full-Log
           path: build_full.log
 
-      - name: Upload Clean Kernel Binaries
+      - name: Upload Clean Kernel Image.gz-dtb
         uses: actions/upload-artifact@v4
         with:
           name: Nabu-Custom-Kernel-Binaries
-          path: |
-            out/arch/arm64/boot/Image
-            out/arch/arm64/boot/Image.gz
+          path: out/arch/arm64/boot/Image.gz-dtb
