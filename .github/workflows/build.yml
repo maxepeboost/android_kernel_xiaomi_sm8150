@@ -7,6 +7,13 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
+      - name: Setup 8GB Swap to prevent OOM during linking
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+
       - name: Checkout 17.0 kernel source with stock_nabu_config
         uses: actions/checkout@v4
         with:
@@ -63,6 +70,9 @@ jobs:
           ./scripts/config --file out/.config \
             --disable SECURITY_SMACK \
             --disable EFI \
+            --disable LTO_CLANG \
+            --disable LTO \
+            --enable LTO_NONE \
             --enable TRACING \
             --enable EVENT_TRACING \
             --enable KSU \
