@@ -70,7 +70,7 @@ jobs:
               p_open.write_text(t_new)
 
           inject_once("fs/read_write.c", "ret = vfs_read(f.file, buf, count, &pos);",
-              "#ifdef CONFIG_KSU\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\nif (unlikely(ksu_vfs_read_hook)) ksu_handle_vfs_read(&f.file, &buf, &count, pos);\n#endif")
+              "#ifdef CONFIG_KSU\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\nif (unlikely(ksu_vfs_read_hook)) { loff_t *p_pos = &pos; ksu_handle_vfs_read(&f.file, &buf, &count, &p_pos); }\n#endif")
 
           inject_once("fs/stat.c", "error = vfs_fstatat(dfd, filename, &stat, flag);",
               "#ifdef CONFIG_KSU\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\nksu_handle_stat(&dfd, &filename, &flag);\n#endif")
