@@ -1,4 +1,4 @@
-name: Build Clean Nabu 17.0 Kernel (ReSukiSU + SUSFS + DTB)
+name: Build Custom Nabu 17.0 Kernel (KernelSU-Next + SUSFS + Stock Base)
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout clean 17.0 kernel source
+      - name: Checkout 17.0 kernel source with stock_nabu_config
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
@@ -26,18 +26,18 @@ jobs:
           tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
 
-      - name: Integrate Official ReSukiSU & SUSFS 4.14
+      - name: Integrate Official KernelSU-Next & SUSFS 4.14
         run: |
-          RAW_HOST="https://githubusercontent.com"
-          KSU_PATH="/ReSukiSU/ReSukiSU/main/kernel/setup.sh"
-          curl -LSs "${RAW_HOST}${KSU_PATH}" | bash -s main
+          RAW_HOST="https://raw.githubusercontent.com"
+          KSUN_PATH="/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh"
+          curl -LSs "${RAW_HOST}${KSUN_PATH}" | bash -s legacy
 
           GH_HOST="https://github.com"
           SUSFS_PATH="/kutemeikito/susfs4ksu.git"
           git clone --depth=1 -b kernel-4.14 "${GH_HOST}${SUSFS_PATH}" susfs4ksu
 
-          if [ -f "susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ] && [ -d "KernelSU" ]; then
-            patch -d KernelSU -p1 --fuzz=3 --forward < susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          if [ -f "susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ] && [ -d "KernelSU-Next" ]; then
+            patch -d KernelSU-Next -p1 --fuzz=3 --forward < susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
           fi
 
           cp -r susfs4ksu/kernel_patches/fs/* fs/
@@ -48,7 +48,7 @@ jobs:
             exit 1
           fi
 
-      - name: Configure Kernel & Fix Linker Symbols
+      - name: Configure Kernel from stock_nabu_config + Tweaks
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
@@ -61,12 +61,8 @@ jobs:
           EOF
           fi
 
-          BASE_CFG=$(find arch/arm64/configs -name "sm8150-perf_defconfig" -o -name "sm8150_defconfig" | head -n 1)
-          COMMON_FRAG=$(find arch/arm64/configs -name "*sm8150-common*" | head -n 1)
-          NABU_FRAG=$(find arch/arm64/configs -name "*nabu*" | head -n 1)
-
           mkdir -p out
-          ./scripts/kconfig/merge_config.sh -m -O out "$BASE_CFG" "$COMMON_FRAG" "$NABU_FRAG"
+          cp stock_nabu_config out/.config
 
           ./scripts/config --file out/.config \
             --disable SECURITY_SMACK \
@@ -96,7 +92,7 @@ jobs:
 
           make O=out ARCH=arm64 olddefconfig
 
-      - name: Compile Kernel (Image.gz + nabu DTB)
+      - name: Compile Kernel (Uncompressed Image matching stock)
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
@@ -117,13 +113,11 @@ jobs:
             LLVM=1 \
             LLVM_IAS=1 \
             KCFLAGS="-Wno-error" \
-            Image.gz qcom/sm8150-v2-xiaomi.dtb 2>&1 | tee build_full.log || {
+            Image 2>&1 | tee build_full.log || {
               echo "================ COMPILATION FAILED ================"
               grep -iE "error:|undefined symbol:|rej" build_full.log | tail -n 50
               exit 1
             }
-
-          cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dts/qcom/sm8150-v2-xiaomi.dtb > out/arch/arm64/boot/Image.gz-dtb
 
       - name: Upload Build Log (Always)
         if: always()
@@ -132,8 +126,8 @@ jobs:
           name: Build-Full-Log
           path: build_full.log
 
-      - name: Upload Clean Kernel Image.gz-dtb
+      - name: Upload Clean Kernel Image
         uses: actions/upload-artifact@v4
         with:
-          name: Nabu-Custom-Kernel-Binaries
-          path: out/arch/arm64/boot/Image.gz-dtb
+          name: Nabu-Custom-KSUN-Kernel
+          path: out/arch/arm64/boot/Image
