@@ -35,6 +35,7 @@ jobs:
           ln -sf "$(pwd)/KernelSU-Next/kernel" drivers/kernelsu
 
           sed -i 's/KPROBES/ARM64/g' KernelSU-Next/kernel/Kconfig
+          echo '#include <asm/pgtable.h>' > include/linux/pgtable.h
 
           if ! grep -q "kernelsu/Kconfig" drivers/Kconfig; then
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
