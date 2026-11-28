@@ -26,7 +26,7 @@ jobs:
           tar -xzf clang.tar.gz -C $HOME/clang
           rm clang.tar.gz
 
-      - name: Integrate KernelSU-Next (v3.4.0-legacy) + Manual Hooks + SUSFS
+      - name: Integrate KernelSU-Next (v3.4.0-legacy) + All 5 Manual Hooks + SUSFS
         run: |
           GH_HOST="https://github.com"
           git clone --depth=1 -b v3.4.0-legacy "${GH_HOST}/KernelSU-Next/KernelSU-Next.git" KernelSU-Next
@@ -42,7 +42,7 @@ jobs:
           fi
 
           python3 - << 'PY'
-          import pathlib, re
+          import pathlib
 
           def inject_once(path, anchor, code):
               p = pathlib.Path(path)
@@ -56,12 +56,8 @@ jobs:
           inject_once("fs/exec.c", "return do_execveat_common(AT_FDCWD, filename, argv, envp, 0);",
               "#ifdef CONFIG_KSU\nextern bool ksu_execveat_hook __read_mostly;\nextern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nextern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nif (unlikely(ksu_execveat_hook)) ksu_handle_execveat((int *)AT_FDCWD, &filename, &argv, &envp, 0); else ksu_handle_execveat_sucompat((int *)AT_FDCWD, &filename, &argv, &envp, 0);\n#endif")
 
-          p_open = pathlib.Path("fs/open.c")
-          if p_open.exists() and "ksu_handle_faccessat" not in p_open.read_text():
-              t = p_open.read_text()
-              t_new = re.sub(r'(SYSCALL_DEFINE3\(faccessat[^\)]*\)\s*\{)',
-                             r'\1\n#ifdef CONFIG_KSU\n\textern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif', t, count=1)
-              p_open.write_text(t_new)
+          inject_once("fs/open.c", "if (mode & ~S_IRWXO)",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\nksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif")
 
           inject_once("fs/read_write.c", "ret = vfs_read(f.file, buf, count, &pos);",
               "#ifdef CONFIG_KSU\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\nif (unlikely(ksu_vfs_read_hook)) { loff_t *p_pos = &pos; ksu_handle_vfs_read(&f.file, &buf, &count, &p_pos); }\n#endif")
@@ -72,6 +68,9 @@ jobs:
           inject_once("drivers/input/input.c", "if (is_event_supported(type, dev->evbit, EV_MAX))",
               "#ifdef CONFIG_KSU\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\nif (unlikely(ksu_input_hook)) ksu_handle_input_handle_event(&type, &code, &value);\n#endif")
           PY
+
+          echo "=== Verifying all 5 manual hooks ==="
+          grep -rn "ksu_handle_" fs/ drivers/input/
 
           if ! grep -q "int path_umount(" fs/namespace.c; then
             cat << 'EOF' >> fs/namespace.c
@@ -209,7 +208,7 @@ jobs:
             STRIP=llvm-strip \
             LLVM=1 \
             LLVM_IAS=1 \
-                     KCFLAGS="-Wno-error -Wno-incompatible-pointer-types" \
+            KCFLAGS="-Wno-error -Wno-incompatible-pointer-types" \
             Image 2>&1 | tee build_full.log || {
               echo "================ COMPILATION FAILED ================"
               grep -iE "error:|undefined symbol:|rej" build_full.log | tail -n 50
