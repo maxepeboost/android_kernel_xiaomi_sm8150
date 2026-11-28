@@ -41,41 +41,45 @@ jobs:
             echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           fi
 
-          # Apply official manual hooks patch for 4.14 from KernelSU-Next or Backport repo
+          # Apply official manual hooks patch for 4.14
           git clone --depth=1 "${GH_HOST}/backslashxx/KernelSU.git" ksu_hooks || true
-          HOOK_PATCH=$(find KernelSU-Next ksu_hooks -name "*manual*hook*.patch" -o -name "*4.14*.patch" | head -n 1)
-          if [ -n "$HOOK_PATCH" ]; then
-            echo "Applying manual hook patch: $HOOK_PATCH"
-            patch -p1 --fuzz=3 --forward < "$HOOK_PATCH" || true
-          fi
+          for p in $(find KernelSU-Next ksu_hooks -name "*manual*hook*.patch" -o -name "*4.14*.patch"); do
+            echo "Applying manual hook patch: $p"
+            patch -p1 --fuzz=3 --forward < "$p" || true
+          done
 
-          # Fallback: inject official KSU manual hooks directly into fs/ & drivers/input/
+          # Safe exact-context hook injection only if not already patched
           python3 - << 'PY'
-          import pathlib
+          import pathlib, re
 
-          def inject(path, target, code):
+          def inject_once(path, anchor, code):
               p = pathlib.Path(path)
               if not p.exists(): return
               txt = p.read_text()
-              if "ksu_" in txt: return
-              if target in txt:
-                  p.write_text(txt.replace(target, code + "\n" + target, 1))
-                  print(f"Injected hook into {path}")
+              if "ksu_handle_" in txt: return
+              if anchor in txt:
+                  p.write_text(txt.replace(anchor, code + "\n" + anchor, 1))
+                  print(f"Injected into {path}")
 
-          inject("fs/exec.c", "return do_execveat_common(AT_FDCWD, filename, argv, envp, 0);",
-                 "#ifdef CONFIG_KSU\nextern bool ksu_execveat_hook __read_mostly;\nextern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nextern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nif (unlikely(ksu_execveat_hook)) ksu_handle_execveat((int *)AT_FDCWD, &filename, &argv, &envp, 0); else ksu_handle_execveat_sucompat((int *)AT_FDCWD, &filename, &argv, &envp, 0);\n#endif")
+          inject_once("fs/exec.c", "return do_execveat_common(AT_FDCWD, filename, argv, envp, 0);",
+              "#ifdef CONFIG_KSU\nextern bool ksu_execveat_hook __read_mostly;\nextern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nextern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);\nif (unlikely(ksu_execveat_hook)) ksu_handle_execveat((int *)AT_FDCWD, &filename, &argv, &envp, 0); else ksu_handle_execveat_sucompat((int *)AT_FDCWD, &filename, &argv, &envp, 0);\n#endif")
 
-          inject("fs/open.c", "if (force_o_largefile())",
-                 "#ifdef CONFIG_KSU\nextern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\nksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif")
+          # Exact context inside do_faccessat(int dfd, const char __user *filename, int mode)
+          p_open = pathlib.Path("fs/open.c")
+          if p_open.exists() and "ksu_handle_faccessat" not in p_open.read_text():
+              t = p_open.read_text()
+              t_new = re.sub(r'(SYSCALL_DEFINE3\(faccessat[^\)]*\)\s*\{)',
+                             r'\1\n#ifdef CONFIG_KSU\n\textern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);\n\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n#endif', t, count=1)
+              p_open.write_text(t_new)
 
-          inject("fs/read_write.c", "ret = vfs_read(f.file, buf, count, &pos);",
-                 "#ifdef CONFIG_KSU\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\nif (unlikely(ksu_vfs_read_hook)) ksu_handle_vfs_read(&f.file, &buf, &count, &pos);\n#endif")
+          inject_once("fs/read_write.c", "ret = vfs_read(f.file, buf, count, &pos);",
+              "#ifdef CONFIG_KSU\nextern bool ksu_vfs_read_hook __read_mostly;\nextern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);\nif (unlikely(ksu_vfs_read_hook)) ksu_handle_vfs_read(&f.file, &buf, &count, &pos);\n#endif")
 
-          inject("fs/stat.c", "error = vfs_fstatat(dfd, filename, &stat, flag);",
-                 "#ifdef CONFIG_KSU\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\nksu_handle_stat(&dfd, &filename, &flag);\n#endif")
+          inject_once("fs/stat.c", "error = vfs_fstatat(dfd, filename, &stat, flag);",
+              "#ifdef CONFIG_KSU\nextern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);\nksu_handle_stat(&dfd, &filename, &flag);\n#endif")
 
-          inject("drivers/input/input.c", "if (is_event_supported(type, dev->evbit, EV_MAX))",
-                 "#ifdef CONFIG_KSU\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\nif (unlikely(ksu_input_hook)) ksu_handle_input_handle_event(&type, &code, &value);\n#endif")
+          inject_once("drivers/input/input.c", "if (is_event_supported(type, dev->evbit, EV_MAX))",
+              "#ifdef CONFIG_KSU\nextern bool ksu_input_hook __read_mostly;\nextern int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value);\nif (unlikely(ksu_input_hook)) ksu_handle_input_handle_event(&type, &code, &value);\n#endif")
           PY
 
           SUSFS_PATH="/kutemeikito/susfs4ksu.git"
